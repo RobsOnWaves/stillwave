@@ -134,6 +134,15 @@ object AacFile {
     }
 
     fun decode(source: File, destination: File, checkCancelled: () -> Unit = {}) {
+        decodePcm(source, destination, null, WavFile.MAX_DATA_BYTES, checkCancelled)
+    }
+
+    /** Decode a selected music file on-device through the Android codecs. */
+    internal fun decodeImport(source: File, destination: File, maxBytes: Long, checkCancelled: () -> Unit) {
+        decodePcm(source, destination, setOf("audio/mpeg", "audio/mp4a-latm", "audio/flac", "audio/vorbis", "audio/opus"), maxBytes, checkCancelled)
+    }
+
+    private fun decodePcm(source: File, destination: File, allowed: Set<String>?, maxBytes: Long, checkCancelled: () -> Unit) {
         require(source.canonicalFile != destination.canonicalFile) { "The original cannot be overwritten" }
         require(destination.createNewFile()) { "Output already exists" }
         val extractor = MediaExtractor()
@@ -142,7 +151,9 @@ object AacFile {
         var completed = false
         try {
             extractor.setDataSource(source.absolutePath)
-            val track = audioTrack(extractor)
+            val track = if (allowed == null) audioTrack(extractor) else (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) in allowed
+            } ?: error("Unsupported audio. Choose WAV, MP3, AAC/M4A, FLAC or Ogg audio")
             extractor.selectTrack(track)
             val format = extractor.getTrackFormat(track)
             val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -151,11 +162,13 @@ object AacFile {
             // MediaCodec supplies PCM; trimming is explicit, once, using container metadata.
             var leadingBytes = format.intOr(MediaFormat.KEY_ENCODER_DELAY).coerceAtLeast(0).toLong() * pcm.frameSize
             val paddingBytes = format.intOr(MediaFormat.KEY_ENCODER_PADDING).coerceAtLeast(0).toLong() * pcm.frameSize
-            val declaredBytes = (format.getLong(MediaFormat.KEY_DURATION) * rate / 1_000_000 * pcm.frameSize - leadingBytes - paddingBytes).coerceAtLeast(0)
+            val declaredBytes = if (allowed == null) {
+                (format.getLong(MediaFormat.KEY_DURATION) * rate / 1_000_000 * pcm.frameSize - leadingBytes - paddingBytes).coerceAtLeast(0)
+            } else Long.MAX_VALUE
             format.setInteger(MediaFormat.KEY_ENCODER_DELAY, 0)
             format.setInteger(MediaFormat.KEY_ENCODER_PADDING, 0)
             format.setInteger(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-            val decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC).also { codec = it }
+            val decoder = MediaCodec.createDecoderByType(checkNotNull(format.getString(MediaFormat.KEY_MIME))).also { codec = it }
             decoder.configure(format, null, null, 0)
             decoder.start(); codecStarted = true
             WavFile.header(destination, rate, channels, 0)
@@ -170,7 +183,7 @@ object AacFile {
                 output.seek(WavFile.HEADER_SIZE)
                 while (!outputEnded) {
                     checkCancelled()
-                    check(SystemClock.elapsedRealtime() - lastProgress < STALL_MS) { "AAC decoder stopped responding" }
+                    check(SystemClock.elapsedRealtime() - lastProgress < STALL_MS) { "Audio decoder stopped responding" }
                     if (!inputEnded) {
                         val index = decoder.dequeueInputBuffer(TIMEOUT_US)
                         if (index >= 0) {
@@ -187,7 +200,7 @@ object AacFile {
                         MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             val actual = decoder.outputFormat
                             check(actual.getInteger(MediaFormat.KEY_SAMPLE_RATE) == rate && actual.getInteger(MediaFormat.KEY_CHANNEL_COUNT) == channels &&
-                                actual.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT) == AudioFormat.ENCODING_PCM_16BIT) { "AAC decoder changed the requested PCM format" }
+                                actual.intOr(MediaFormat.KEY_PCM_ENCODING, AudioFormat.ENCODING_PCM_16BIT) == AudioFormat.ENCODING_PCM_16BIT) { "Audio decoder changed the requested PCM format" }
                             lastProgress = SystemClock.elapsedRealtime()
                         }
                         MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
@@ -201,7 +214,7 @@ object AacFile {
                                     while (buffer.hasRemaining()) {
                                         checkCancelled()
                                         val count = minOf(bytes.size, buffer.remaining())
-                                        check(written + count <= WavFile.MAX_DATA_BYTES) { "Decoded audio exceeds the WAV size limit" }
+                                        check(written + count <= maxBytes) { "Decoded audio exceeds the available storage or size limit" }
                                         buffer.get(bytes, 0, count); output.write(bytes, 0, count); written += count
                                     }
                                 }
@@ -212,7 +225,7 @@ object AacFile {
                     }
                 }
                 written = minOf((written - paddingBytes).coerceAtLeast(0), declaredBytes)
-                check(written > 0 && written % pcm.frameSize == 0L) { "AAC file contains no decoded audio" }
+                check(written > 0 && written % pcm.frameSize == 0L) { "File contains no decoded audio" }
                 output.setLength(WavFile.HEADER_SIZE + written)
                 output.fd.sync()
             }

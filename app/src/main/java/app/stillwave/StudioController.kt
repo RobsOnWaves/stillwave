@@ -1,5 +1,6 @@
 package app.stillwave
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
 import androidx.media3.common.MediaItem
@@ -20,6 +21,7 @@ class StudioController(private val app: StillwaveApp, private val scope: Corouti
     val project = combine(projects, projectId) { items, id -> items.firstOrNull { it.id == id } }
         .stateIn(scope, SharingStarted.Eagerly, null)
     val busy = MutableStateFlow(false)
+    val importing = MutableStateFlow(false)
     /** Live (unrendered) preview of the open project. */
     val live = MultitrackLivePreview.state
     val exportId = saved.getStateFlow<String?>("studioExport", null)
@@ -67,6 +69,26 @@ class StudioController(private val app: StillwaveApp, private val scope: Corouti
             app.multitrackStore.save(project); show(project.id)
         }
     }
+    fun importAudio(targetId: String, uri: Uri) {
+        if (importing.value) return
+        importing.value = true
+        scope.launch {
+            var inLibrary = false
+            try {
+                check(projects.value.firstOrNull { it.id == targetId }?.canAddTrack == true) { "This project has no free track slots" }
+                val recording = AudioImport.save(app, uri)
+                inLibrary = true
+                check(app.multitrackStore.addRecordedTake(targetId, recording, 0, false)) { "Project no longer exists" }
+                notice("Audio imported on a new track")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                notice(if (inLibrary) "Audio saved to your library, but not added to the project"
+                    else failure.message ?: "Could not import audio")
+            } finally { importing.value = false }
+        }
+    }
+
     fun update(transform: (MultitrackProject) -> MultitrackProject) {
         val id = projectId.value ?: return
         edits.trySend {

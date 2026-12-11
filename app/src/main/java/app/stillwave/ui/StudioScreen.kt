@@ -1,6 +1,8 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package app.stillwave.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +39,7 @@ import java.util.UUID
     val settings by vm.settings.collectAsStateWithLifecycle()
     val playback by vm.playback.collectAsStateWithLifecycle()
     val busy by studio.busy.collectAsStateWithLifecycle()
+    val importing by studio.importing.collectAsStateWithLifecycle()
     val live by studio.live.collectAsStateWithLifecycle()
     val canUndo by studio.canUndo.collectAsStateWithLifecycle()
     val capture by RecordingService.state.collectAsStateWithLifecycle()
@@ -45,6 +48,13 @@ import java.util.UUID
     var create by rememberSaveable { mutableStateOf(false) }
     var editProject by rememberSaveable { mutableStateOf(false) }
     var addTracks by rememberSaveable { mutableStateOf(false) }
+    var importTarget by rememberSaveable { mutableStateOf<String?>(null) }
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = importTarget
+        importTarget = null
+        if (uri != null && target != null) studio.importAudio(target, uri)
+    }
+
     var editTrack by remember { mutableStateOf<MultitrackTrack?>(null) }
     var deleteProject by remember { mutableStateOf<MultitrackProject?>(null) }
     var saveMix by rememberSaveable { mutableStateOf(false) }
@@ -154,6 +164,16 @@ import java.util.UUID
                         Text("${current.lanes.size}/$MAX_MULTITRACK_TRACKS tracks · ${current.tracks.size}/$MAX_MULTITRACK_CLIPS clips", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         TextButton({ addTracks = true }, enabled = !taking && current.canAddTrack) { Text("Add recordings") }
                     }
+                    FilledTonalButton(
+                        onClick = {
+                            importTarget = current.id
+                            audioPicker.launch(arrayOf("audio/*", "application/ogg"))
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        enabled = !capture.active && !importing && importTarget == null && current.canAddTrack
+                    ) { Text(if (importing) "Importing audio…" else "Import audio file") }
+                    if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
+
                 }
                 items(listOfNotNull(selected), key = { it.id }) { track ->
                     val missing = all.none { it.id == track.recordingId }

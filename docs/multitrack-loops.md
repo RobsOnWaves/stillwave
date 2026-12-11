@@ -4,6 +4,8 @@
 
 Open **Multitrack and loop station** from the library header or layout menu, create a project, then choose **Add recordings**. You can select several recordings in the library and use **Create multitrack from selection** instead. A recording's menu also offers **Open in multitrack**.
 
+To use a backing track from your phone, tap **Import audio file** inside the project and choose it in the Android file picker. An imported file starts on a new track at 0:00 and is also added to the recording library. The original is not edited; the project uses a private WAV copy. Supported inputs are mono/stereo PCM WAV and files Android can decode as MP3, AAC/M4A, FLAC or Ogg Vorbis/Opus. Compressed imports use more storage after decoding to PCM.
+
 Each clip references an original library recording. Adding recordings creates separate tracks; cutting can put several clips on the same track. The project saves changes automatically and supports up to 16 tracks, 128 clips, and a duration of up to 6 hours. Existing projects load with their original positions and audio settings.
 
 The timeline displays the waveform of each clip's source section. Stereo waveforms show the louder channel. Waveform overviews load in the background and are cached; long recordings use bounded sampling, so the overview is not a sample-accurate meter. Zoom in and use the timeline view control for closer positioning. Drag a clip left or right to move it; the position previews while dragging and saves on release. Canceling a gesture leaves the saved position unchanged. A normal project grows when a moved clip needs more room; a loop project's cycle stays fixed and material past its end is excluded. Repeating clips shift their phase. Clip editing is disabled during a project take.
